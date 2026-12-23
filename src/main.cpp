@@ -2,6 +2,8 @@
 #include "polyscope/surface_mesh.h"
 #include "obj_reader.h"
 #include <stdexcept>
+#include <algorithm> // for max_element
+#include "polyscope/point_cloud.h" // pour la visualisation des points simplifiés
 
 
 void callback() {
@@ -71,6 +73,28 @@ void createClusters(std::vector<int>& vertexCluster, const std::vector<glm::vec3
 
 }
 
+// ex4 helper function
+// methode de la position moyenne
+void computeRepresentatifsPoints(std::vector<glm::vec3>& newRepPoints, const std::vector<glm::vec3>& points, const std::vector<int>& vertexClusters){
+    if(vertexClusters.empty() || points.empty()){ return; }
+    auto numClusters = *std::max_element(vertexClusters.begin(), vertexClusters.end()) + 1;  // le nombre de cellules c l'index maximal dans vertexCluster
+
+    auto nbPoints = points.size();
+    newRepPoints.resize(numClusters);
+    for(int i = 0; i < numClusters ; i++){
+        glm::vec3 sum = glm::vec3(0,0,0);
+        int elt = 0;
+        for(int j = 0; j < nbPoints; j ++){
+            if(vertexClusters[j] == i){
+                sum += points[j];
+                elt ++;
+            }
+        }
+        if(elt == 0) { continue; }
+        newRepPoints[i] = sum / (float)elt;
+    }
+
+}
 
 
 int main(int argc, char **argv) {
@@ -104,6 +128,10 @@ int main(int argc, char **argv) {
     mesh->addVertexScalarQuantity("clusterID", vertexCluster)->setEnabled(true);
 
     // ex4
+    std::vector<glm::vec3> simplifiedPoints;
+    computeRepresentatifsPoints(simplifiedPoints, vertices, vertexCluster);
+
+    polyscope::registerPointCloud("cluster centers", simplifiedPoints);
 
     mesh->resetTransform();
 
