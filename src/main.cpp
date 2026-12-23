@@ -37,6 +37,42 @@ glm::ivec3 getGridCoordinates(const glm::vec3& p, const glm::vec3& bmin, float c
 }
 
 
+// ex3
+//helper function
+// on a besoin do transformer chaque coordonnee 3D de la grille en 1 index
+// on va utiliser cette notion (x,y,z) -> (z*xMax*yMax) + (y*xMax) + x
+int flatten(glm::ivec3 coordonnee_3d, int xMax, int yMax){
+    int x = coordonnee_3d[0];
+    int y = coordonnee_3d[1];
+    int z = coordonnee_3d[2];
+    return (z*xMax*yMax) + (y*xMax) + x;
+}
+// for each vertex belonging to the same grid coordinate they take the same index in the hashmap
+void createClusters(std::vector<int>& vertexCluster, const std::vector<glm::vec3>& points, float cellSize){
+    vertexCluster.resize(points.size());
+    std::unordered_map<int, int> clusters; 
+    glm::vec3 bmin;
+    glm::vec3 bmax;
+    computeBoundingBox(points, bmin , bmax);
+    glm::ivec3 dim = getGridCoordinates(bmax, bmin, cellSize);
+
+    int nextClusterId = 0;
+    for(int i = 0; i < points.size(); i ++){
+        glm::ivec3 c3d = getGridCoordinates(points[i], bmin, cellSize);
+        int c = flatten(c3d, dim[0] + 1, dim[1] + 1);
+
+        if(clusters.count(c) == 0){
+            clusters[c] = nextClusterId;
+            nextClusterId ++;
+        }
+        vertexCluster[i] = clusters[c];
+
+    }
+
+}
+
+
+
 int main(int argc, char **argv) {
 
     // Options
@@ -61,6 +97,14 @@ int main(int argc, char **argv) {
 
     //ex 1 
     printf("Verteces : %zu\nFaces : %zu\nBouding Box Dimensions: %fx%fx%f\n", vertices.size(), faces.size(), dimension[0], dimension[1], dimension[2]);
+
+    // ex3
+    std::vector<int> vertexCluster;
+    createClusters(vertexCluster, vertices, dimension[0] / 20.0f);
+    mesh->addVertexScalarQuantity("clusterID", vertexCluster)->setEnabled(true);
+
+    // ex4
+
     mesh->resetTransform();
 
     // Add the callback
