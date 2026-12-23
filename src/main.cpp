@@ -4,19 +4,8 @@
 #include <stdexcept>
 #include <algorithm> // for max_element
 #include "polyscope/point_cloud.h" // pour la visualisation des points simplifiés
-
-
-void callback() {
-
-    ImGui::PushItemWidth(100);
-    ImGuiIO &io = ImGui::GetIO();
-    if (ImGui::Button("cool geometry process"))
-    {
-
-
-    }
-
-}
+#include <set>
+#include <unordered_map>
 
 // exercice 2
 // helper function 
@@ -96,6 +85,112 @@ void computeRepresentatifsPoints(std::vector<glm::vec3>& newRepPoints, const std
 
 }
 
+// ex5 QEM helper functions
+// compute the distance between plane and the world origine (0,0,0)
+// computes the 4x4 matrix associated with each triangle
+void computeDistancestoPlane(std::vector<glm::mat4>& kp, const std::vector<glm::vec3>& points, const std::vector<std::vector<int>>& triangles){
+    std::vector<float> distances(triangles.size());
+    int nbTriangles = triangles.size();
+    kp.resize(triangles.size());
+    for(int i = 0; i < nbTriangles; i ++){
+        glm::vec3 u = points[triangles[i][1]] - points[triangles[i][0]];
+        glm::vec3 v = points[triangles[i][2]] - points[triangles[i][0]];
+
+        glm::vec3 n = glm::normalize(glm::cross(u,v));
+        float dist = glm::dot(-n,  points[triangles[i][0]]);
+
+        distances[i] = dist;
+        glm::vec4 p(n[0],n[1],n[2],dist);
+        kp[i] = glm::outerProduct(p, p); // this is equivalent to p* p.transpose
+    }
+}
+
+// calcule de l'erreur quadratique moyen
+void computingQEM(std::vector<glm::vec3>& simplifiedPoints, const std::vector<glm::mat4>& kp, const std::vector<int>& vertexClusters, const std::vector<std::vector<int>>& triangles, float cellSize){
+    int nbClusters = simplifiedPoints.size();
+    // calculating Q 
+    std::vector<glm::mat4> Q(nbClusters, glm::mat4(0.0f));
+    int len = triangles.size();
+    for(int i = 0; i < len; i++){ // loop over the triangles
+        int c0 = vertexClusters[triangles[i][0]];
+        int c1 = vertexClusters[triangles[i][1]];
+        int c2 = vertexClusters[triangles[i][2]];
+
+        Q[c0] += kp[i];
+        if(c1 != c0){ Q[c1] += kp[i]; }
+        if(c2 != c0 && c1 != c2){ Q[c2] += kp[i];}
+    }
+    for(int i = 0; i < nbClusters; i++){
+        // splitting the matrix
+        glm::mat3 A(Q[i]); // 3x3 haut a gauche
+        glm::vec3 b(Q[i][3]); // 3x1 colone droite
+
+        // check inversibilité de A
+        if (std::abs(glm::determinant(A)) > 1e-6f){ // if inversible
+            // fixing outlaying point
+            glm::vec3 vStar =  glm::inverse(A) * (-b);
+            if(glm::distance(vStar, simplifiedPoints[i]) <= cellSize){
+                simplifiedPoints[i] = vStar; 
+            }
+            
+        }
+    } 
+}
+
+void removeDegenerateTriangles(std::vector<std::vector<int>>& simplifiedTriangles, const std::vector<int>& vertexClusters, const std::vector<std::vector<int>>& triangles){
+    int len = triangles.size();
+    
+    std::set<std::vector<int>> faceUnique;
+    for(int i = 0; i < len; i ++){
+        int c0 = vertexClusters[triangles[i][0]];
+        int c1 = vertexClusters[triangles[i][1]];
+        int c2 = vertexClusters[triangles[i][2]];
+
+        if(c2 != c0 && c1 != c2 && c1 != c0){ 
+            std::vector<int> sortedTri = {c0, c1, c2};
+            std::sort(sortedTri.begin(), sortedTri.end());
+
+            // .second is true only if sortedTri was NOT already in the set
+            if (faceUnique.insert(sortedTri).second) {
+                simplifiedTriangles.push_back({c0, c1, c2});
+            }
+        }
+    }
+}
+
+std::vector<glm::vec3> vertices;
+std::vector<std::vector<int>> faces;
+std::vector<glm::mat4> kP;
+glm::vec3 dimension;
+int resolution = 20;
+
+void callback() {
+    ImGui::PushItemWidth(100);
+    ImGui::SliderInt("Resolution", &resolution, 2, 128);
+
+    if (ImGui::Button("Simplify")) {
+        float cellSize = dimension[0] / static_cast<float>(resolution);
+
+        std::vector<int> vertexCluster;
+        createClusters(vertexCluster, vertices, cellSize);
+
+        std::vector<glm::vec3> simplifiedPoints;
+        computeRepresentatifsPoints(simplifiedPoints, vertices, vertexCluster);
+        computingQEM(simplifiedPoints, kP, vertexCluster, faces, cellSize);
+
+        std::vector<std::vector<int>> simplifiedTriangles;
+        removeDegenerateTriangles(simplifiedTriangles, vertexCluster, faces);
+
+        // Overwrites the existing mesh in Polyscope automatically
+        polyscope::registerSurfaceMesh("simplified mesh", simplifiedPoints, simplifiedTriangles);
+
+        float rhoV = 1.0f - (static_cast<float>(simplifiedPoints.size()) / vertices.size());
+        float rhoF = 1.0f - (static_cast<float>(simplifiedTriangles.size()) / faces.size());
+        printf("R=%d | V: %zu -> %zu (rhoV=%.3f) | F: %zu -> %zu (rhoF=%.3f)\n",
+               resolution, vertices.size(), simplifiedPoints.size(), rhoV,
+               faces.size(), simplifiedTriangles.size(), rhoF);
+    }
+}
 
 int main(int argc, char **argv) {
 
@@ -107,9 +202,8 @@ int main(int argc, char **argv) {
     // Initialize polyscope
     polyscope::init();
 
-
-    std::vector<glm::vec3> vertices;
-    std::vector<std::vector<int>> faces;
+    //std::vector<glm::vec3> vertices;
+    //std::vector<std::vector<int>> faces;
 
     readOBJ("../data/mesh/bunny.obj", vertices, faces);
     auto mesh = polyscope::registerSurfaceMesh("input mesh", vertices, faces);
@@ -117,7 +211,7 @@ int main(int argc, char **argv) {
     // ex1 + ex2
     glm::vec3 bMin,bMax;
     computeBoundingBox(vertices, bMin, bMax);
-    glm::vec3 dimension = bMax - bMin;
+    dimension = bMax - bMin;
 
     //ex 1 
     printf("Verteces : %zu\nFaces : %zu\nBouding Box Dimensions: %fx%fx%f\n", vertices.size(), faces.size(), dimension[0], dimension[1], dimension[2]);
@@ -132,6 +226,20 @@ int main(int argc, char **argv) {
     computeRepresentatifsPoints(simplifiedPoints, vertices, vertexCluster);
 
     polyscope::registerPointCloud("cluster centers", simplifiedPoints);
+
+    // ex5 QEM
+    //std::vector<glm::mat4> kP;
+    computeDistancestoPlane(kP, vertices, faces);
+
+    computingQEM(simplifiedPoints, kP, vertexCluster, faces, dimension[0] / 20.0f);
+
+    std::vector<std::vector<int>> simplifiedTriangles;
+    removeDegenerateTriangles(simplifiedTriangles, vertexCluster, faces);
+
+    polyscope::registerSurfaceMesh("simplified mesh", simplifiedPoints, simplifiedTriangles);
+
+    polyscope::registerPointCloud("QEM centers", simplifiedPoints);
+
 
     mesh->resetTransform();
 
